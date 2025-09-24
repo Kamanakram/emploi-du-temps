@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mon Emploi du Temps — Simple & Clair</title>
+  <style>
+    :root {
+      --bg: #0f172a;           /* fond */
+      --panel: #111827;        /* panneaux */
+      --muted: #94a3b8;        /* texte secondaire */
+      --text: #e5e7eb;         /* texte */
+      --cell: #0b1220;         /* cellules */
+      --cell-border: #1f2a44;  /* bordures */
+      --focus: #60a5fa;        /* focus */
+      --shadow: 0 20px 50px rgba(0,0,0,.35);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      color: var(--text);
+      background: radial-gradient(1200px 700px at 20% -10%, #1e293b, #0b1020 60%),
+                  linear-gradient(180deg, #0b1020 0%, #0a0f1c 100%);
+    }
+
+    /* --- Topbar --- */
+    .topbar { position: sticky; top: 0; z-index: 5; background: rgba(17,24,39,.8); backdrop-filter: blur(8px); border-bottom: 1px solid #1f2937; padding: 14px 18px; display: flex; gap: 16px; align-items: center; justify-content: space-between; box-shadow: var(--shadow); }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: .3px; }
+    .clock { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    select, button, input[type="date"] { background: var(--panel); border: 1px solid var(--cell-border); color: var(--text); padding: 8px 10px; border-radius: 10px; outline: none; }
+    select:focus, button:focus, input[type="date"]:focus { border-color: var(--focus); box-shadow: 0 0 0 3px rgba(96,165,250,.25); }
+
+    /* --- Banner notifications (simple) --- */
+    .banner { display: none; background: #0a1a2f; border-bottom: 1px solid var(--cell-border); color: var(--text); padding: 10px 18px; align-items: center; gap: 10px; }
+    .banner.show { display: flex; }
+    .banner button { background: #0c162b; }
+
+    main { padding: 12px 18px 18px; max-width: 1400px; margin: 0 auto; }
+
+    /* --- Grille --- */
+    .schedule { display: grid; grid-template-columns: 110px repeat(7, 1fr); gap: 6px; }
+    .cell, .day, .hour { background: var(--cell); border: 1px solid var(--cell-border); border-radius: 12px; overflow: clip; }
+    .day { text-align: center; padding: 10px 8px; font-weight: 600; background: linear-gradient(180deg, #0f172a, #0b1220); }
+    .day small { display:block; color: var(--muted); font-weight: 500; }
+    .hour { padding: 10px; color: var(--muted); font-variant-numeric: tabular-nums; position: relative; }
+
+    .task { position: relative; display: grid; grid-template-rows: auto 1fr; height: 100%; }
+    .task textarea { width: 100%; height: 84px; min-height: 56px; max-height: 220px; padding: 10px; line-height: 1.35; font-size: 14px; color: var(--text); background: transparent; border: 0; resize: vertical; outline: none; }
+    .task textarea::placeholder { color: #6b7280; }
+
+    /* Surlignages contextuels */
+    .is-today { outline: 2px solid rgba(34,197,94,.45); background: rgba(34,197,94,.12); }
+    .is-current-hour { box-shadow: inset 0 0 0 2px rgba(59,130,246,.35); }
+
+    .legend { display: flex; gap: 12px; color: var(--muted); font-size: 13px; margin: 8px 0 12px 0; flex-wrap: wrap; }
+    .legend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .dot-today { background: #22c55e; }
+    .dot-hour  { background: #3b82f6; }
+
+    footer { color: var(--muted); text-align: center; margin: 22px 0 12px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Mon Emploi du Temps</h1>
+    </div>
+    <div class="controls">
+      <span class="clock" id="now">—</span>
+      <input type="date" id="datePicker" />
+      <select id="weekSel" title="Choisir la semaine">
+        <option value="S1">Semaine 1</option>
+        <option value="S2">Semaine 2</option>
+      </select>
+      <button id="resetWeek" title="Effacer toutes les tâches de la semaine affichée">Réinitialiser semaine</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner">
+    <span>Activer les notifications ? (une alerte simple au début de chaque heure avec la tâche du moment)</span>
+    <button id="enableNotif">Activer</button>
+    <button id="dismissNotif">Plus tard</button>
+  </div>
+
+  <main>
+    <div class="legend">
+      <span><span class="dot dot-today"></span>Colonne "aujourd'hui" (si visible)</span>
+      <span><span class="dot dot-hour"></span>Ligne de l'heure actuelle</span>
+    </div>
+    <div id="schedule" class="schedule"></div>
+  </main>
+
+  <footer>
+    v2.0 — Simple & Clair (Jeudi→Mercredi, 24h, autosave, notifications horaires simplifiées)
+  </footer>
+
+  <script>
+    /*********** CONFIG ***********/
+    const DAYS_LABELS_THU = ["Jeudi","Vendredi","Samedi","Dimanche","Lundi","Mardi","Mercredi"]; // ordre d'affichage
+    const START_HOUR = 0;  // 00:00
+    const END_HOUR   = 23; // 23:00
+    const STORAGE_PREFIX = "edt:v1"; // versionnage
+    const TZ = "Africa/Casablanca";
+
+    /*********** DOM ***********/
+    const grid = document.getElementById('schedule');
+    const weekSel = document.getElementById('weekSel');
+    const resetBtn = document.getElementById('resetWeek');
+    const nowEl = document.getElementById('now');
+    const datePicker = document.getElementById('datePicker');
+
+    const banner = document.getElementById('banner');
+    const enableNotifBtn = document.getElementById('enableNotif');
+    const dismissNotifBtn = document.getElementById('dismissNotif');
+
+    /*********** STATE ***********/
+    let currentWeek = weekSel.value; // S1/S2
+    let lastNotifiedHourISO = '';
+
+    /*********** UTILS ***********/
+    const fmtHour = h => `${String(h).padStart(2,'0')}:00`;
+    const toISO = d => { const z = new Date(d); z.setHours(0,0,0,0); return z.toISOString().split('T')[0]; };
+
+    const k = (week, dateISO, hour) => `${STORAGE_PREFIX}:${week}:${dateISO}:${hour}`;
+
+    function nextThursday(fromDate) {
+      const d = new Date(fromDate);
+      d.setHours(0,0,0,0);
+      const weekday = d.getDay(); // 0=dim,1=lun,2=mar,3=mer,4=jeu,5=ven,6=sam
+      const delta = (4 - weekday + 7) % 7; // 4 = jeudi
+      d.setDate(d.getDate() + delta);
+      return d;
+    }
+
+    function dayRangeFromBase(baseDate, days=7) { const list=[]; for (let i=0;i<days;i++){ const d=new Date(baseDate); d.setDate(baseDate.getDate()+i); list.push(d);} return list; }
+
+    function saveTask(week, dateISO, hour, text) {
+      const key = k(week, dateISO, hour);
+      if (text && text.trim().length) localStorage.setItem(key, JSON.stringify({text}));
+      else localStorage.removeItem(key);
+    }
+
+    function loadTask(week, dateISO, hour) {
+      const raw = localStorage.getItem(k(week, dateISO, hour));
+      if (!raw) return '';
+      try { const o = JSON.parse(raw); return typeof o === 'string' ? o : (o.text||''); } catch { return raw; }
+    }
+
+    function autoSize(textarea) { textarea.style.height = 'auto'; textarea.style.height = Math.min(textarea.scrollHeight, 220) + 'px'; }
+
+    function highlightContext(daysISO) {
+      document.querySelectorAll('.is-today').forEach(el => el.classList.remove('is-today'));
+      document.querySelectorAll('.is-current-hour').forEach(el => el.classList.remove('is-current-hour'));
+      const now = new Date();
+      const todayIso = toISO(now);
+      const hour = now.getHours();
+      document.querySelectorAll(`[data-hour="${hour}"]`).forEach(el => el.classList.add('is-current-hour'));
+      if (daysISO.includes(todayIso)) { document.querySelectorAll(`[data-date="${todayIso}"]`).forEach(el => el.classList.add('is-today')); }
+    }
+
+    function tickClock() {
+      const now = new Date();
+      nowEl.textContent = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'medium', timeZone: TZ }).format(now);
+    }
+
+    function buildCell(dateISO, hour) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.date = dateISO;
+      cell.dataset.hour = hour;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'task';
+
+      const ta = document.createElement('textarea');
+      ta.placeholder = 'Ajouter une tâche…';
+      ta.value = loadTask(currentWeek, dateISO, hour);
+      ta.addEventListener('input', () => { saveTask(currentWeek, dateISO, hour, ta.value); autoSize(ta); });
+      autoSize(ta);
+
+      wrap.appendChild(ta);
+      cell.appendChild(wrap);
+      return cell;
+    }
+
+    function visibleDaysISO() {
+      const base = nextThursday(new Date(datePicker.value || new Date()));
+      return dayRangeFromBase(base,7).map(toISO);
+    }
+
+    function buildGrid(anchorDate) {
+      grid.innerHTML = '';
+      const days = dayRangeFromBase(nextThursday(anchorDate), 7);
+      const daysISO = days.map(toISO);
+
+      const headCorner = document.createElement('div'); headCorner.className = 'day'; headCorner.textContent = 'Heure'; grid.appendChild(headCorner);
+      for (let i=0;i<7;i++) { const d=days[i]; const th=document.createElement('div'); th.className='day'; th.dataset.date=toISO(d); th.textContent=DAYS_LABELS_THU[i]; const sm=document.createElement('small'); sm.textContent=d.toLocaleDateString('fr-FR'); th.appendChild(sm); grid.appendChild(th);}    
+
+      for (let h = START_HOUR; h <= END_HOUR; h++) {
+        const hourCell = document.createElement('div'); hourCell.className='hour'; hourCell.textContent = fmtHour(h); hourCell.dataset.hour = h; grid.appendChild(hourCell);
+        for (let i=0;i<7;i++) { const dateISO=toISO(days[i]); grid.appendChild(buildCell(dateISO, h)); }
+      }
+
+      highlightContext(daysISO);
+    }
+
+    /*********** Notifications horaires simplifiées ***********/
+    function showBannerIfNeeded() {
+      if (!('Notification' in window)) return; // navigateur sans notifications
+      if (Notification.permission === 'default') banner.classList.add('show');
+    }
+
+    enableNotifBtn?.addEventListener('click', async () => {
+      try {
+        const p = await Notification.requestPermission();
+        if (p === 'granted') {
+          banner.classList.remove('show');
+          // Notification de bienvenue
+          new Notification('Notifications activées', { body: 'Vous recevrez une alerte au début de chaque heure avec la tâche prévue.' });
+        }
+      } catch(e) {}
+    });
+    dismissNotifBtn?.addEventListener('click', ()=> banner.classList.remove('show'));
+
+    function hourlyNotifier() {
+      if (!('Notification' in window)) return;
+      if (Notification.permission !== 'granted') return;
+      const now = new Date();
+      if (now.getMinutes() !== 0) return; // seulement au début de l'heure
+      const todayISO = toISO(now);
+      const hour = now.getHours();
+      const thisHourKey = `${todayISO}T${hour}`;
+      if (lastNotifiedHourISO === thisHourKey) return; // éviter doublons
+      lastNotifiedHourISO = thisHourKey;
+
+      // Lire la tâche du jour/heure en cours (semaine courante S1/S2)
+      const textS1 = loadTask('S1', todayISO, hour);
+      const textS2 = loadTask('S2', todayISO, hour);
+      const txt = textS1 || textS2 || '';
+      const body = txt.trim() ? txt.trim() : 'Aucune tâche définie pour cette heure.';
+      new Notification(`🔔 ${fmtHour(hour)}`, { body });
+    }
+
+    /*********** Events ***********/
+    weekSel.addEventListener('change', () => { currentWeek = weekSel.value; buildGrid(new Date(datePicker.value || new Date())); });
+
+    resetBtn.addEventListener('click', () => {
+      const ok = confirm('Supprimer toutes les tâches de la semaine affichée ?');
+      if (!ok) return;
+      const daysISO = visibleDaysISO();
+      for (const dateISO of daysISO) { for (let h=START_HOUR; h<=END_HOUR; h++) localStorage.removeItem(k(currentWeek, dateISO, h)); }
+      buildGrid(new Date(datePicker.value || new Date()));
+    });
+
+    datePicker.addEventListener('change', () => buildGrid(new Date(datePicker.value)));
+
+    /*********** Init ***********/
+    datePicker.valueAsDate = new Date();
+    buildGrid(new Date());
+    tickClock();
+    setInterval(tickClock, 1000);
+    setInterval(()=>{ hourlyNotifier(); }, 30*1000); // vérifie deux fois par minute
+    showBannerIfNeeded();
+  </script>
+</body>
+</html>
